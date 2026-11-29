@@ -3,9 +3,9 @@
 // Author of jDisco: Keld Helsgaun, Roskilde University, Denmark. Email: keld@ruc.dk
 package cz.ksimulantenbande.kdisco
 
+import assertk.assertFailure
 import assertk.assertThat
 import assertk.assertions.*
-import kotlin.math.abs
 import kotlin.test.Test
 
 class RandomTest {
@@ -177,5 +177,11 @@ class RandomTest {
         assertThat(state1.hashCode()).isEqualTo(state2.hashCode())
         assertThat(state1).isNotEqualTo(Random(10L).captureState())
         assertThat(state1.equals("not a RandomState")).isFalse()
+    }
+
+    @Test
+    fun malformedRandomStateIsRejectedBeforeItCanTouchAGenerator() {
+        assertFailure { RandomState(longArrayOf(1L)) }.isInstanceOf<IllegalArgumentException>()
+        assertFailure { RandomState(longArrayOf(1L, 2L, 3L, 4L)) }.isInstanceOf<IllegalArgumentException>()
     }
 }
