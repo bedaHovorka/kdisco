@@ -13,7 +13,15 @@ package cz.ksimulantenbande.kdisco
  * is `1L` when a cached value is present, `0L` otherwise.
  */
 data class RandomState(val data: LongArray) {
+    init {
+        require(data.size == STATE_SIZE) { "RandomState requires exactly $STATE_SIZE elements, got ${data.size}" }
+    }
+
     override fun equals(other: Any?): Boolean = other is RandomState && data.contentEquals(other.data)
 
     override fun hashCode(): Int = data.contentHashCode()
+
+    private companion object {
+        private const val STATE_SIZE = 3
+    }
 }
