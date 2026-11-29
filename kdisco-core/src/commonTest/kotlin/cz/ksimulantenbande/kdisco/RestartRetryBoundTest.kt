@@ -16,7 +16,6 @@ import assertk.assertions.isInstanceOf
 import assertk.assertions.isLessThan
 import assertk.assertions.isNotNull
 import assertk.assertions.isSameInstanceAs
-import assertk.assertions.isTrue
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 
@@ -130,7 +129,7 @@ class RestartRetryBoundTest {
             Process.activate(waiter)
         }
 
-        assertThat(sim.run(END_TIME)).isTrue()
+        assertThat(sim.run(END_TIME)).isEqualTo(RunEnd.STOPPED)
         // Exactly THRESHOLD retries ran: the stop is honoured right after the diagnostic.
         assertThat(waiter.pingers).hasSize(THRESHOLD)
         // Nothing was processed after the diagnostic.
@@ -295,7 +294,7 @@ class RestartRetryBoundTest {
             Process.activate(waiter)
         }
 
-        assertThat(sim.run(END_TIME)).isTrue()
+        assertThat(sim.run(END_TIME)).isEqualTo(RunEnd.END_TIME_REACHED)
         assertThat(waiter.pingers).hasSize(THRESHOLD + 1)
         assertThat(diagnostics).hasSize(1)
         val crossed = diagnostics.single() as SimulationEvent.Diagnostic.IntegrationRetryThresholdCrossed
@@ -316,7 +315,7 @@ class RestartRetryBoundTest {
                 Process.activate(Starter(x, PlainMotion(x)))
                 Process.activate(waiter)
             }
-            assertThat(sim.run(END_TIME)).isTrue()
+            assertThat(sim.run(END_TIME)).isEqualTo(RunEnd.END_TIME_REACHED)
             assertThat(waiter.pingers).hasSize(THRESHOLD - 1)
             return log to x.state
         }
