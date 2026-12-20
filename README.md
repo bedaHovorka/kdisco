@@ -2,9 +2,9 @@
 
 **Kotlin Multiplatform API for combined discrete-event and continuous simulation.**
 
-> **⚠️ WORK IN PROGRESS**: kDisco is under active development. Many things from chat (like waitUntil) was not implemented! The core discrete-event simulation API is not stable and production-ready (backed by battle-tested jDisco). Continuous simulation features are functional but undergoing validation. See [FIXES_IMPLEMENTED.md](FIXES_IMPLEMENTED.md) for recent improvements and test status.
+> **⚠️ WORK IN PROGRESS**: kDisco is under active development. Many things from chat (like waitUntil) was not implemented! The core discrete-event simulation API is not stable and production-ready (backed by battle-tested jDisco). Continuous simulation features are functional but undergoing validation. See [FIXES_IMPLEMENTED.md](docs/archive/2026-02-jdisco-wrapper/FIXES_IMPLEMENTED.md) for recent improvements and test status.
 
-> **⚠️ CRITICAL FINDING**: jDisco's class design (non-final classes with internal state) causes Kotlin Multiplatform modality warnings. This is currently a warning but will become a compile error in future Kotlin versions. See [Issue #16](JDISCO_OBSERVED_ISSUES.md#16-final-classes-prevent-kotlin-multiplatform-wrapping) for details. **This may require changes to jDisco's core classes for long-term Kotlin compatibility.**
+> **⚠️ CRITICAL FINDING**: jDisco's class design (non-final classes with internal state) causes Kotlin Multiplatform modality warnings. This is currently a warning but will become a compile error in future Kotlin versions. See [Issue #16](docs/archive/2026-02-jdisco-wrapper/JDISCO_OBSERVED_ISSUES.md#16-final-classes-prevent-kotlin-multiplatform-wrapping) for details. **This may require changes to jDisco's core classes for long-term Kotlin compatibility.**
 
 kDisco provides a Kotlin-idiomatic API that mirrors the class structure of [jDisco](https://github.com/bedaHovorka/jdisco) — a Java library for combined discrete-event and continuous simulation originally written by Keld Helsgaun (Roskilde University, Denmark).
 
@@ -52,14 +52,14 @@ Place `jdisco-1.2.0.jar` in `kdisco-core/libs/`, or publish jDisco to your local
 import cz.ksimulantenbande.kdisco.*
 
 class Customer : Process() {
-    override fun actions() {
+    override suspend fun actions() {
         println("Customer arrives at t=${time()}")
         hold(5.0)   // service takes 5 time units
         println("Customer leaves at t=${time()}")
     }
 }
 
-fun main() {
+suspend fun main() {
     runSimulation(endTime = 100.0) {
         // Create and activate 3 customers with staggered arrivals
         repeat(3) { i ->
@@ -79,7 +79,7 @@ import cz.ksimulantenbande.kdisco.*
 class Decay(private val k: Double, x0: Double) : Continuous() {
     val x = Variable(x0)
 
-    override fun actions() {
+    override suspend fun actions() {
         hold(50.0)  // simulate for 50 time units
         println("x(${time()}) = ${x.state}")
     }
@@ -89,7 +89,7 @@ class Decay(private val k: Double, x0: Double) : Continuous() {
     }
 }
 
-fun main() {
+suspend fun main() {
     runSimulation {
         val decay = Decay(k = 0.1, x0 = 100.0)
         Process.activate(decay)
@@ -193,7 +193,7 @@ Simulation models often have shared resources (queues, monitors, statistics coll
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("cz.ksimulantenbande.kdisco:kdisco-koin:0.1.0-SNAPSHOT")
+    implementation("cz.ksimulantenbande.kdisco:kdisco-koin:0.7.0")
 }
 ```
 
@@ -215,7 +215,7 @@ class Customer(private val id: Int) : KoinProcess() {
     private val queue: ServiceQueue by inject()
     private val stats: SimulationStats by inject()
 
-    override fun actions() {
+    override suspend fun actions() {
         stats.recordArrival(time())
         queue.enqueue(this)
         passivate()
