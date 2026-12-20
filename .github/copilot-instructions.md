@@ -1,18 +1,10 @@
-# GitHub Copilot Instructions for kDisco
+# GitHub Copilot instructions for kDisco
 
-**See [CLAUDE.md](CLAUDE.md) for comprehensive development guidance.**
+Follow [CLAUDE.md](../CLAUDE.md) in the repository root. It holds the commands, the quality
+gate, and the branch and release rules, and it is the single source for them.
 
-## Quick Reference
+The three points that matter most for a pull request:
 
-- **Language**: Kotlin 2.1.10 (Multiplatform: JVM, JS, Native)
-- **Build**: `./gradlew build` (all modules) or `./gradlew :kdisco-core:build`
-- **Test**: `./gradlew test` or `./gradlew :kdisco-core:jvmTest`
-- **Quality gates**: ktlint + detekt + SonarCloud (all three must pass before merge), Kover for coverage — `./gradlew ktlintCheck detekt koverXmlReport`
-- **Key Convention**: Use **assertK ONLY** for test assertions, never kotlin.test
-
-## Architecture
-
-Pure-Kotlin multiplatform simulation engine with Koin DI integration:
-- **commonMain**: Core simulation logic (all platforms)
-- **jvmMain/jsMain/nativeMain**: Platform-specific implementations
-- **kdisco-koin**: Optional dependency injection module
+- The gate is `./gradlew ktlintCheck detekt build`, and CI adds the SonarCloud quality gate.
+- Tests assert with assertK; `kotlin.test` is used only for `@Test`.
+- Do not regenerate the ktlint or detekt baselines to silence a finding.
