@@ -1,50 +1,77 @@
 # kDisco
 
-**Kotlin Multiplatform API for combined discrete-event and continuous simulation.**
+**Pure-Kotlin Multiplatform engine for combined discrete-event and continuous simulation.**
 
-> **⚠️ WORK IN PROGRESS**: kDisco is under active development. Many things from chat (like waitUntil) was not implemented! The core discrete-event simulation API is not stable and production-ready (backed by battle-tested jDisco). Continuous simulation features are functional but undergoing validation. See [FIXES_IMPLEMENTED.md](docs/archive/2026-02-jdisco-wrapper/FIXES_IMPLEMENTED.md) for recent improvements and test status.
+kDisco follows the class structure of [jDisco](https://github.com/bedaHovorka/jdisco) — a Java library for combined discrete-event and continuous simulation written by Keld Helsgaun (Roskilde University, Denmark) — and implements it in Kotlin on top of coroutines. It does not depend on jDisco.
 
-> **⚠️ CRITICAL FINDING**: jDisco's class design (non-final classes with internal state) causes Kotlin Multiplatform modality warnings. This is currently a warning but will become a compile error in future Kotlin versions. See [Issue #16](docs/archive/2026-02-jdisco-wrapper/JDISCO_OBSERVED_ISSUES.md#16-final-classes-prevent-kotlin-multiplatform-wrapping) for details. **This may require changes to jDisco's core classes for long-term Kotlin compatibility.**
+> **Status:** kDisco is pre-1.0. The current release is 0.7.0.
 
-kDisco provides a Kotlin-idiomatic API that mirrors the class structure of [jDisco](https://github.com/bedaHovorka/jdisco) — a Java library for combined discrete-event and continuous simulation originally written by Keld Helsgaun (Roskilde University, Denmark).
+| Module | Targets | Runtime dependencies |
+|---|---|---|
+| `kdisco-core` | JVM (11+), JS (IR; browser and Node.js), `linuxX64`, `macosArm64` | `kotlinx-coroutines-core` |
+| `kdisco-koin` | JVM | `kdisco-core`, `koin-core` |
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────┐
-│                  commonMain                      │
-│                                                  │
-│  expect class Link / Head / Process /            │
-│  Continuous / Variable / Simulation              │
-│                                                  │
-│  + Kotlin DSL extensions                         │
-├────────────────────┬────────────────────────────-┤
-│      jvmMain       │   (future targets)          │
-│                    │                              │
-│  actual classes    │   js / native / wasm         │
-│  delegate to       │   pure-Kotlin impl           │
-│  jDisco 1.2.0      │                              │
-└────────────────────┴──────────────────────────────┘
+kdisco-core
+├── commonMain   the simulation engine: Process, Continuous, Variable, Head, Link,
+│                Simulation, Resource, SimulationController, the RKF45 integrator, …
+├── jvmMain      platform actuals (see below)
+├── jsMain       platform actuals
+├── nativeMain   platform actuals
+└── nonJvmMain   the Random implementation shared by JS and Native
 ```
 
-The **JVM target** is the first (and currently only) implementation. Every `actual` class is a thin wrapper that delegates to the corresponding `jdisco.*` class, so you get the battle-tested jDisco simulation engine underneath with a Kotlin-friendly API on top.
+All simulation logic lives in `commonMain`. The platform source sets hold only three small
+`actual`s: the holder of the active simulation, the seeded random-number generator, and a math
+shim for the integrators. For the same seed, the random distributions draw the same values on
+every target.
+
+Each `Process` runs as a coroutine. The event loop in `Simulation.run()` resumes every process
+body itself, so a simulation stays on the thread that runs `run()`; the "Threading" section of
+the `Simulation` KDoc is the contract for callers on other threads.
 
 ## Core Classes
 
-| kDisco class   | jDisco class          | Description |
-|----------------|-----------------------|-------------|
-| `Link`         | `jdisco.Link`         | Base class for linked-list membership |
-| `Head`         | `jdisco.Head`         | Doubly-linked circular list container |
-| `Process`      | `jdisco.Process`      | Discrete process with instantaneous events |
-| `Continuous`   | `jdisco.Continuous`   | Continuous process with time-interval phases |
-| `Variable`     | `jdisco.Variable`     | Piecewise-continuous state variable |
-| `Simulation`   | `jdisco.Simulation`   | Simulation control and clock |
+Package `cz.ksimulantenbande.kdisco`.
+
+| Class | Purpose |
+|---|---|
+| `Process` | Discrete process; its `actions()` body suspends in `hold`, `passivate`, `waitUntil`, … |
+| `Continuous` | Continuous process; `derivatives()` sets the rates of its state variables |
+| `Variable` | Piecewise-continuous state variable, integrated while started |
+| `Head` / `Link` | Doubly-linked circular list and its membership base class |
+| `Simulation` | Simulation control and clock; runs once |
+| `Resource` | Fixed-capacity resource with a FIFO wait queue (`reserve` / `release`) |
+| `SimulationController` | Pause, resume, single-step and throttle a running simulation |
+| `SimulationEvent` | Events delivered to `Simulation.onEvent` listeners |
+| `Random` | Seeded generator with `uniform`, `normal`, `negexp`, `poisson`, `erlang`, … |
 
 ## Quick Start
 
-### 1. Add jDisco dependency
+### 1. Add the dependency
 
-Place `jdisco-1.2.0.jar` in `kdisco-core/libs/`, or publish jDisco to your local Maven repository and update the dependency in `kdisco-core/build.gradle.kts`.
+kDisco is published to GitHub Packages. That registry requires a token with the `read:packages`
+scope, also for public packages.
+
+```kotlin
+// build.gradle.kts
+repositories {
+    mavenCentral()
+    maven {
+        url = uri("https://maven.pkg.github.com/bedaHovorka/kdisco")
+        credentials {
+            username = System.getenv("GITHUB_ACTOR")
+            password = System.getenv("GITHUB_TOKEN")
+        }
+    }
+}
+
+dependencies {
+    implementation("cz.ksimulantenbande.kdisco:kdisco-core:0.7.0")
+}
+```
 
 ### 2. Write a simulation
 
@@ -80,8 +107,10 @@ class Decay(private val k: Double, x0: Double) : Continuous() {
     val x = Variable(x0)
 
     override suspend fun actions() {
-        hold(50.0)  // simulate for 50 time units
+        x.start(); this.start()   // include x and this process in the integration
+        hold(50.0)                // simulate for 50 time units
         println("x(${time()}) = ${x.state}")
+        this.stop(); x.stop()
     }
 
     override fun derivatives() {
@@ -96,6 +125,8 @@ suspend fun main() {
     }
 }
 ```
+
+A `Variable` and a `Continuous` take part in the integration only between `start()` and `stop()`.
 
 ### 4. State events (zero-crossing detection)
 
@@ -140,24 +171,23 @@ with `waitCrossing`'s precision:
 waitUntilCrossing { boundary - position.state }
 ```
 
-## Kotlin DSL Extensions
-
-kDisco adds idiomatic Kotlin helpers on top of the jDisco-parallel API:
+## Kotlin DSL
 
 ```kotlin
-// Top-level simulation builder
-simulation {
-    val p = MyProcess()
-    p.activate()          // extension: Process.activate(this)
-    p.activateIn(5.0)     // extension: Process.activate(this, 5.0)
-    run(100.0)
+// Build a simulation, then run it. run() is a suspend function and a Simulation runs once.
+val sim = simulation(seed = 42) {
+    Process.activate(MyProcess())
+    Process.activate(MyProcess(), delay = 5.0)
 }
+sim.run(100.0)
 
 // Head traversal as Kotlin Sequence
 val queue = Head()
 queue.asSequence().forEach { link -> /* ... */ }
 queue.asSequenceOf<Customer>().filter { it.priority > 3 }
 ```
+
+`runSimulation(endTime) { … }` does both steps in one call.
 
 ## Benchmarks
 
@@ -226,8 +256,16 @@ class Customer(private val id: Int) : KoinProcess() {
 
 ### Run
 
+`koinSimulation` builds the Koin context, runs the simulation until `endTime`, and closes the
+context when the run ends. Take what you want to read afterwards out of the context inside the
+setup block.
+
 ```kotlin
-koinSimulation(shopModule) {
+var stats: SimulationStats? = null
+
+koinSimulation(shopModule, endTime = 5000.0) {
+    stats = get()
+
     val server: Server = get { parametersOf(3.0) }
     Process.activate(server)
 
@@ -235,22 +273,18 @@ koinSimulation(shopModule) {
         val c: Customer = get { parametersOf(i) }
         Process.activate(c, delay = i * 2.0)
     }
-
-    simulation.run(5000.0)
-
-    val stats: SimulationStats = get()
-    println("Average wait: ${stats.averageWait()}")
 }
+
+println("Average wait: ${stats?.averageWait()}")
 ```
 
 ### Parameter sweeps
 
 ```kotlin
-val results = koinSimulationSweep(shopModule, params = listOf(1.0, 2.0, 5.0)) { serviceTime ->
+val runs = koinSimulationSweep(shopModule, params = listOf(1.0, 2.0, 5.0), endTime = 10_000.0) { serviceTime ->
     val server: Server = get { parametersOf(serviceTime) }
     Process.activate(server)
     // ... add customers ...
-    simulation.run(10_000.0)
 }
 ```
 
@@ -269,64 +303,41 @@ Each run gets a fresh Koin context — singletons are isolated, no cross-contami
 
 ### Thread safety (JVM)
 
-jDisco runs each process in its own Java thread. `kdisco-koin` uses `InheritableThreadLocal` on JVM to propagate the Koin context to process threads automatically.
+On the JVM the active Koin context is kept in an `InheritableThreadLocal`, so each thread that
+runs a simulation has its own. The context is bound to the thread, not to the coroutine: it does
+not follow a coroutine that moves to another dispatcher thread.
 
 ## Project Structure
 
 ```
 kdisco/
-├── build.gradle.kts
-├── settings.gradle.kts
-├── gradle.properties
-├── README.md
-└── kdisco-core/
-│   ├── build.gradle.kts
-│   ├── libs/
-│   │   └── jdisco-1.2.0.jar
+├── kdisco-core/                   # simulation engine (Kotlin Multiplatform)
 │   └── src/
-│       ├── commonMain/kotlin/cz/ksimulantenbande/kdisco/
-│       │   ├── Link.kt               # expect Link
-│       │   ├── Head.kt               # expect Head
-│       │   ├── Process.kt            # expect Process
-│       │   ├── Continuous.kt         # expect Continuous
-│       │   ├── Variable.kt           # expect Variable
-│       │   ├── Simulation.kt         # expect Simulation
-│       │   └── Extensions.kt         # DSL & Kotlin extensions
-│       ├── commonTest/
-│       ├── jvmMain/kotlin/cz/ksimulantenbande/kdisco/
-│       │   └── Actuals.kt            # actual impls → jDisco
+│       ├── commonMain/            # the engine, all platforms
+│       ├── commonTest/            # tests, worked examples (examples/), benchmarks
+│       ├── jvmMain/ jsMain/ nativeMain/ nonJvmMain/   # platform actuals
+│       ├── jvmTest/               # JVM-only test infrastructure
+│       └── linuxX64Test/          # native validation test
+├── kdisco-koin/                   # Koin integration (JVM)
+│   └── src/
+│       ├── commonMain/            # KoinProcess, KoinContinuous, koinSimulation DSL
+│       ├── jvmMain/               # PlatformKoinContext (InheritableThreadLocal)
 │       └── jvmTest/
-└── kdisco-koin/
-    ├── build.gradle.kts
-    └── src/
-        ├── commonMain/kotlin/cz/ksimulantenbande/kdisco/koin/
-        │   ├── Dsl.kt                # koinSimulation {}, sweep
-        │   ├── KoinProcess.kt        # DI-aware Process
-        │   ├── KoinContinuous.kt     # DI-aware Continuous
-        │   ├── SimulationKoinContext.kt
-        │   ├── SimulationModule.kt   # simulationModule {}
-        │   └── SimulationScope.kt
-        ├── jvmMain/kotlin/cz/ksimulantenbande/kdisco/koin/
-        │   └── PlatformKoinContext.kt # InheritableThreadLocal
-        └── jvmTest/
+└── docs/                          # SonarCloud notes, analyses, archive
 ```
 
 ## Building
 
 ```bash
-./gradlew :kdisco-core:build
+./gradlew build                          # all modules, all enabled targets
+./gradlew ktlintCheck detekt build       # what a pull request is gated on
+./gradlew :kdisco-core:jvmTest :kdisco-koin:jvmTest
 ```
 
-## Roadmap
+## Targets not yet enabled
 
-- [x] Common API mirroring jDisco class structure
-- [x] JVM implementation delegating to jDisco
-- [x] Koin dependency injection integration (`kdisco-koin`)
-- [ ] Kotlin/Native implementation (pure-Kotlin simulation engine)
-- [ ] Kotlin/JS implementation
-- [ ] Kotlin/Wasm implementation
-- [ ] Coroutine-based process scheduling (using `kotlinx.coroutines`)
-- [ ] Random-distribution utilities (`Uniform`, `Exponential`, `Normal`, etc.)
+`wasmJs`, `mingwX64`, the iOS targets and Android are prepared but commented out in
+`kdisco-core/build.gradle.kts`.
 
 ## Acknowledgements
 
@@ -334,4 +345,4 @@ jDisco was originally written by **Keld Helsgaun** (Roskilde University, Denmark
 
 ## License
 
-[TBD — match your project's license]
+Every source file carries a public-domain notice. The repository has no separate `LICENSE` file yet.
