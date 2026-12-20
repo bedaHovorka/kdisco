@@ -36,10 +36,10 @@ Usage examples are in `README.md` and `kdisco-core/src/commonTest`.
 
 - The owner merges pull requests in the GitHub UI. Agents do not merge; a deny rule in
   `.claude/settings.json` blocks `gh pr merge`.
-- A push to `main`, `develop` or `feat/**` runs `publish-snapshot`, which overwrites the current
-  `-SNAPSHOT` in GitHub Packages. Consumers such as interlockSim may be pinned to it, so ask
-  before pushing a `feat/**` branch and name other branches differently. They reach CI through
-  the pull request.
+- A push to `main` or `feat/**`, and a manual run of the CI workflow on any branch, runs
+  `publish-snapshot`, which overwrites the current `-SNAPSHOT` in GitHub Packages. Consumers
+  such as interlockSim may be pinned to it, so ask before pushing a `feat/**` branch and name
+  other branches differently; they reach CI through the pull request.
 - Only CI publishes. A `v*` tag push runs `gradle-release.yml`. The procedure is the `/release`
   skill, which the owner starts.
 - The main checkout stays on `main`. Work on any other branch in its own worktree, created with

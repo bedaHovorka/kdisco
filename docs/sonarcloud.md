@@ -45,12 +45,18 @@ The quality gate itself is summarised in `CLAUDE.md`; this file holds the detail
   reaching that scope are validated against `^[A-Za-z0-9._/+,-]+$` and the resulting
   argument string is handed to the build through `$SONAR_ARGS` rather than a `${{ }}`
   splice, because git permits shell metacharacters in a branch name.
-- **One CI run per pull request.** The `push` trigger lists only `main` and `feat/**`
-  (the latter because `publish-snapshot` needs a push-triggered build); every other branch
-  reaches CI through `pull_request`. Listing a branch in both makes GitHub run the whole
-  workflow twice for one push. The Sonar job narrows this further and runs only for a
-  pull request from this repository or a push to `main` — the free plan accepts
-  feature-branch analyses but retains nothing from them.
+- **One CI run per pull request, except from a `feat/**` branch.** The `push` trigger lists
+  only `main` and `feat/**` (the latter because `publish-snapshot` needs a push-triggered
+  build); every other branch reaches CI through `pull_request`. Listing a branch in both
+  makes GitHub run the whole workflow twice for one push, so a pull request from a
+  `feat/**` branch does get two runs per push: one push-triggered, one pull-request
+  triggered. That duplication is accepted for the snapshot. The Sonar job narrows it
+  further and runs only for a pull request from this repository or a push to `main`; a
+  push to `feat/**` skips it — the free plan accepts feature-branch analyses but retains
+  nothing from them.
+- **`develop` is a pull-request base only.** The `pull_request` trigger lists `develop`, but
+  the `push` trigger does not, so a push to `develop` starts no workflow even though the
+  `publish-snapshot` condition names that branch.
 - **Encoding.** `sonar.sourceEncoding` and `JavaCompile.options.encoding` are pinned to
   UTF-8; the KDoc in this codebase is full of en-dashes and arrows, and a stale platform
   default renders them as mojibake in the analysis.
