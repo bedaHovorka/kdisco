@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(gh pr merge *)",
+      "Bash(gh * pr merge *)",
+      "Bash(gh api *pulls/*/merge*)",
+      "Bash(git * --hard*)",
+      "Bash(git clean *)",
+      "Bash(git push *--force)",
+      "Bash(git push *--force *)",
+      "Bash(git push *-f)",
+      "Bash(git push *-f *)",
+      "Bash(git * push *--force)",
+      "Bash(git * push *--force *)",
+      "Bash(git * push *-f)",
+      "Bash(git * push *-f *)",
+      "Bash(./gradlew *ktlintGenerateBaseline*)",
+      "Bash(./gradlew *detektBaseline*)",
+      "Edit(/**/config/*/baseline.xml)"
+    ]
+  }
+}
