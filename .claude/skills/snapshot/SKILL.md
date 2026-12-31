@@ -16,7 +16,7 @@ in the `<...>` values.
 
 ```bash
 ref=<commit-ish or origin/main>
-git fetch origin
+git fetch origin || exit 1
 sha=$(git rev-parse --verify "$ref^{commit}") || exit 1
 base=$(git show "$sha:gradle.properties" | sed -n 's/^version=//p')
 echo "sha=$sha"
@@ -52,6 +52,9 @@ cd "$wt" &&
   JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew publishToMavenLocal -Pversion="$version"
 ```
 
+If `git worktree add` fails because the folder exists, another build or a leftover owns it. Stop,
+report it and leave the folder in place.
+
 Java 21 is required: the default JDK 25 fails with this Gradle.
 
 ## 4. Verify and write the hash file
@@ -66,8 +69,9 @@ sha256sum \
   "$repo/kdisco-core/$version/kdisco-core-$version.module" \
   "$repo/kdisco-core-jvm/$version/kdisco-core-jvm-$version.jar" \
   "$repo/kdisco-core-jvm/$version/kdisco-core-jvm-$version.module" \
-  > "$repo/kdisco-core/$version/kdisco.sha256" &&
-  cat "$repo/kdisco-core/$version/kdisco.sha256"
+  > "$repo/kdisco-core/$version/kdisco.sha256" ||
+  { rm -f -- "$repo/kdisco-core/$version/kdisco.sha256"; exit 1; }
+cat "$repo/kdisco-core/$version/kdisco.sha256"
 ```
 
 `ls` must list 7 folders: `kdisco-core`, `kdisco-core-jvm`, `kdisco-core-js`,
@@ -76,7 +80,7 @@ folder or a `sha256sum` error means the snapshot failed.
 
 ## 5. Clean up and report
 
-Also after a failed build, remove the worktree:
+Remove the worktree only if `git worktree add` succeeded in this run, also after a failed build:
 `git -C /home/beda/work/kdisco worktree remove /home/beda/work/kdisco-wt/snapshot-<sha8>`.
 If it refuses, report what `git status` shows there.
 
