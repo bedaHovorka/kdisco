@@ -36,7 +36,9 @@ in the background with the output in a log file:
 ```bash
 { git rev-parse HEAD
   JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew ktlintCheck detekt build --rerun-tasks
-  echo "exit=$?"
+  status=$?
+  echo "exit=$status"
+  [ "$status" -eq 0 ]
 } > <log> 2>&1
 ```
 
@@ -143,9 +145,9 @@ snapshot fails, the owner opens none, or the `heavy-tests` skill is not availabl
    merging. It holds the head SHA, the gate, CI and Sonar, and the heavyTest verdict or `not run`
    with the reason. After a run it also holds the snapshot version and SHA, mode, application
    branch and SHA, JDK, run time, resolved artifact paths, test counts with the baseline (or that
-   the comparison is missing), and the `KDISCO-RUN` lines and hash table as returned. It also states
-   "kdisco-koin: hash checked, not tested by interlockSim": interlockSim's test classpath holds only
-   `kdisco-core-jvm`.
+   the comparison is missing), and the `KDISCO-RUN` lines and hash table as returned. For `kdisco-koin` it
+   states what the resolved paths show: tested if a `kdisco-koin` jar of this version is among them,
+   otherwise "kdisco-koin: hash checked, not tested by interlockSim".
 2. Put the same heavyTest answer in the PR text, starting from the current body (step 3).
 3. Write `~/Desktop/<PR>.txt`, the squash message: a summary line in the imperative, under about 70
    characters, with `(#N)`; a blank line; what changed and why, including anything a consumer must
