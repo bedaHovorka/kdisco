@@ -13,13 +13,18 @@ approval is none.
 
 ```bash
 gh pr view NN --json headRefName,headRefOid,baseRefName,isCrossRepository,state,closingIssuesReferences
-git fetch origin
-git worktree add --detach /home/beda/work/kdisco-wt/pNN origin/<headRefName>
-git -C /home/beda/work/kdisco-wt/pNN rev-parse HEAD
+git fetch origin || exit 1
+wt=/home/beda/work/kdisco-wt/pNN
+if [ -e "$wt" ]; then
+  echo "EXISTS"
+else
+  git worktree add --detach "$wt" origin/<headRefName> || exit 1
+fi
+git -C "$wt" rev-parse HEAD
 ```
 
 Stop unless `state` is `OPEN`. For a PR from a fork (`isCrossRepository`), stop and ask the owner.
-If the folder already exists, do not add it: when it is clean, run
+On `EXISTS` this run did not add the worktree: when it is clean, run
 `git -C /home/beda/work/kdisco-wt/pNN merge --ff-only origin/<headRefName>`; when it is dirty or
 cannot fast-forward, stop and report. `HEAD` must equal `headRefOid`. Work in this worktree from
 here on. `<base>` below and in `pr-handover` is `baseRefName`, not necessarily `main`.
@@ -52,7 +57,8 @@ Follow `pr-handover`, steps 1, 2, 3 (push only), 4 and 5, then step 6 items 2 an
 recorded for an older SHA does not count. Cite an earlier result instead of running it again only
 if nothing was committed, `<base>` has nothing to merge, and the result for this head SHA holds a
 passed gate plus either a completed heavyTest or `not run` because there is no library or build
-change. Otherwise run it.
+change. Take an earlier result only from a PR comment or a CI run for the same head SHA, never
+from the PR body. Otherwise run it.
 
 ## 6. Report
 

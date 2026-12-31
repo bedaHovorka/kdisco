@@ -34,8 +34,14 @@ lock. If you asked a peer about one and got no answer, treat the gate as not run
 in the background with the output in a log file:
 
 ```bash
-JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew ktlintCheck detekt build --rerun-tasks > <log> 2>&1
+{ git rev-parse HEAD
+  JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew ktlintCheck detekt build --rerun-tasks
+  echo "exit=$?"
+} > <log> 2>&1
 ```
+
+The gate passed only if the first line of the log is the current `HEAD`, its last line is `exit=0`
+and it holds `BUILD SUCCESSFUL`. Anything else, also a log without an `exit=` line, is not a pass.
 
 Java 21 is required: the default JDK 25 fails with this Gradle. `--rerun-tasks` keeps the build
 cache from answering. One failed test is a failed gate, never "only load". Call a test flaky only
@@ -80,12 +86,13 @@ Otherwise update it: start from the current body
 gh pr view <PR> --json headRefOid,mergeable
 gh pr checks <PR> --watch
 gh run list --commit <full sha>
-curl -s 'https://sonarcloud.io/api/issues/search?componentKeys=bedaHovorka_kdisco&pullRequest=<PR>&resolved=false'
+curl -sSf 'https://sonarcloud.io/api/issues/search?componentKeys=bedaHovorka_kdisco&pullRequest=<PR>&resolved=false'
 ```
 
 `headRefOid` must equal `HEAD`. Run the watch in the background. An empty or partial check list is
 not green: `Build and Test` and `SonarCloud` must both have succeeded for this SHA. A green
 `SonarCloud` job means the quality gate passed; also report the open issues from the last command.
+If `curl` fails, the issues are unknown, not zero.
 Details are in `docs/sonarcloud.md`.
 
 On red, find the cause first (`gh run view <run-id> --log-failed`). Code: fix and go to step 1.
@@ -95,25 +102,39 @@ result, not a pass.
 ## 5. heavyTest
 
 ```bash
-files=$(git diff --name-only --no-renames origin/<base>...HEAD) || echo "DIFF FAILED"
-printf '%s\n' "$files" | grep -E '^(kdisco-core/|kdisco-koin/|gradle/|gradle\.properties$)|\.gradle\.kts$'
-git diff origin/<base>...HEAD -- gradle.properties
+files=$(git diff --name-only --no-renames origin/<base>...HEAD) &&
+  props=$(git diff -U0 origin/<base>...HEAD -- gradle.properties) ||
+  { echo "DIFF FAILED"; exit 1; }
+hits=$(printf '%s\n' "$files" |
+  grep -E '^(kdisco-core/|kdisco-koin/|gradle/|kotlin-js-store/|gradlew(\.bat)?$)|\.gradle\.kts$')
+other=$(printf '%s\n' "$props" | grep -E '^[+-]' | grep -vE '^(\+\+\+ |--- |[+-]version=)')
+if [ -n "$hits$other" ]; then
+  echo "CLASS: library or build change"
+  printf '%s\n' "$hits" "$other"
+else
+  echo "CLASS: no library or build change"
+fi
 ```
 
-`DIFF FAILED` or a git error is not "no change": fix it and run the block again. By ruling, a
-`gradle.properties` change that only alters the `version` line is not a build change. No library or
-build change: record `heavyTest: not run — <reason>` and go to
-step 6. Otherwise:
+`DIFF FAILED`, or no `CLASS:` line, is an error, not "no change": fix it and run the block again.
+By ruling, a `gradle.properties` change that only alters the `version` line is not a build change.
+On `CLASS: no library or build change` record `heavyTest: not run — <reason>` and go to step 6.
+Otherwise:
 
 1. Use the `snapshot` skill on the head SHA. It reports the version, the full SHA and the hash file.
 2. Send the interlockSim session a direct message:
    `heavy-tests kdisco <version> <kDisco sha> <hash file> branch=<branch> mode=all`
    where `<branch>` is the application branch that the task names, else `develop`.
-3. Wait for the answer. It must name the same kDisco SHA and version, its hash table must match the
-   hash file and it must give test counts. Otherwise record `heavyTest: not run — <reason>`.
-4. Record a FAIL as failed: the PR is not green. A code fix goes back to step 1.
+3. Wait for the answer. It must name the same kDisco SHA and version, its hash table must match all
+   5 lines of the hash file, and it must give the test counts, the application branch and commit
+   SHA, the JDK, the run time and the resolved artifact paths. Otherwise record
+   `heavyTest: not run — <reason>`.
+4. Compare the test counts with a baseline that the answer or the task states, and name it. Without
+   one, record that the comparison is missing.
+5. Record a FAIL as failed: the PR is not green. A code fix goes back to step 1.
 
-If the snapshot fails, or that session or its `heavy-tests` skill is not available, record
+If no interlockSim session is open, ask the owner to open one and wait for the answer. If the
+snapshot fails, the owner opens none, or the `heavy-tests` skill is not available, record
 `heavyTest: not run — <reason>`. Never report it as passed.
 
 ## 6. Record and hand over
@@ -121,7 +142,10 @@ If the snapshot fails, or that session or its `heavy-tests` skill is not availab
 1. Post the result with `gh pr comment <PR> --body-file <file>`, so that the owner sees it before
    merging. It holds the head SHA, the gate, CI and Sonar, and the heavyTest verdict or `not run`
    with the reason. After a run it also holds the snapshot version and SHA, mode, application
-   branch and SHA, test counts, and the `KDISCO-RUN` lines and hash table as returned.
+   branch and SHA, JDK, run time, resolved artifact paths, test counts with the baseline (or that
+   the comparison is missing), and the `KDISCO-RUN` lines and hash table as returned. It also states
+   "kdisco-koin: hash checked, not tested by interlockSim": interlockSim's test classpath holds only
+   `kdisco-core-jvm`.
 2. Put the same heavyTest answer in the PR text, starting from the current body (step 3).
 3. Write `~/Desktop/<PR>.txt`, the squash message: a summary line in the imperative, under about 70
    characters, with `(#N)`; a blank line; what changed and why, including anything a consumer must
