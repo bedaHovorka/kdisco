@@ -25,9 +25,9 @@ Everything before the tag push can be undone; the tag push cannot. Only CI publi
 Do this before any version change, because it finds packaging and consumer breakage while
 nothing is published.
 
-- In a worktree at the release commit: `./gradlew publishToMavenLocal`.
-- Have a consumer build against it from `mavenLocal()`. For interlockSim, ask its session or the
-  owner to run that build and report the result.
+- Use the `snapshot` skill on the release commit.
+- Have a consumer build against it from `mavenLocal()`, pinning the SHA version that the skill
+  reports. For interlockSim, ask its session or the owner to run that build and report the result.
 - Report the outcome to the owner and continue only when it passed.
 
 ## 3. Release branch and version bump
