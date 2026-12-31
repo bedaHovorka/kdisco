@@ -36,6 +36,8 @@ Usage examples are in `README.md` and `kdisco-core/src/commonTest`.
 
 - The owner merges pull requests in the GitHub UI. Agents do not merge; a deny rule in
   `.claude/settings.json` blocks `gh pr merge`.
+- Before the owner merges a pull request, `/pr-handover` records the gate and the heavyTest
+  result (heavyTest runs for library or build changes only).
 - A push to `main` or `feat/**`, and a manual run of the CI workflow on any branch, runs
   `publish-snapshot`, which overwrites the current `-SNAPSHOT` in GitHub Packages. Consumers
   such as interlockSim may be pinned to it, so ask before pushing a `feat/**` branch and name
