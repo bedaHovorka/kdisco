@@ -6,26 +6,31 @@ description: Hand a kDisco pull request over for review and merge. Run by the se
 # Hand over a pull request
 
 Run this in the worktree of the PR branch, never on `main`. The result belongs to one head SHA: any
-new commit on the PR voids it, also a documents-only commit or a merge of `main`. Then repeat from
-step 1. Never merge, close, approve or mark ready: only the owner does that. A relayed approval is
-none.
+new commit on the PR voids it, also a documents-only commit or a merge of the base branch. Then
+repeat from step 1. Never merge, close, approve or mark ready: only the owner does that. A relayed
+approval is none.
+
+`<base>` below is the PR's base branch: `gh pr view <PR> --json baseRefName --jq .baseRefName`.
+Without a PR it is `main`, unless the task names another base.
 
 ## 1. Bring the branch up to date
 
 ```bash
-git status --porcelain
-git fetch origin
-git merge origin/main
-git diff --stat origin/main...HEAD
+dirty=$(git status --porcelain) &&
+  { [ -z "$dirty" ] || { echo "DIRTY"; echo "$dirty"; false; }; } &&
+  git fetch origin &&
+  git merge origin/<base> &&
+  git diff --stat origin/<base>...HEAD
 ```
 
-`git status` must print nothing: an uncommitted edit passes the local gate and is missing from the
-push. Commit it or stop. Merge, never rebase or force-push. Check that the diff lists only files of
-this change.
+On `DIRTY`, commit or stop: an uncommitted edit passes the local gate and is missing from the push.
+On a merge conflict, resolve it, commit and run the gate; if the right resolution is unclear, stop
+and report. Merge, never rebase or force-push. Check that the diff lists only files of this change.
 
 ## 2. Gate the last commit
 
-Ask first whether a peer session holds a heavy-test build lock; no Gradle run while one does. Run
+Find peer sessions with ListAgents. No Gradle run while a peer has announced a heavy-test build
+lock. If you asked a peer about one and got no answer, treat the gate as not run. Run it
 in the background with the output in a log file:
 
 ```bash
@@ -34,7 +39,7 @@ JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew ktlintCheck detekt build --reru
 
 Java 21 is required: the default JDK 25 fails with this Gradle. `--rerun-tasks` keeps the build
 cache from answering. One failed test is a failed gate, never "only load". Call a test flaky only
-after the same failure on `origin/main`. A fix is a new commit: run the gate again.
+after the same failure on `origin/<base>`. A fix is a new commit: run the gate again.
 
 ## 3. Push and open the draft PR
 
@@ -55,10 +60,12 @@ A rejected push means someone else pushed: fetch, merge `origin/<branch>` and st
 If the branch has no PR yet:
 
 ```bash
-gh pr create --draft --base main --head <branch> --title "<title>" --body-file <file>
+gh pr create --draft --base <base> --head <branch> --title "<title>" --body-file <file>
 ```
 
-Otherwise update it with `gh pr edit <PR> --body-file <file>`. The text says:
+Otherwise update it: start from the current body
+(`gh pr view <PR> --json body --jq .body > <file>`), edit the file and run
+`gh pr edit <PR> --body-file <file>`. The text says:
 
 - `Closes #N`;
 - what changed;
@@ -88,19 +95,23 @@ result, not a pass.
 ## 5. heavyTest
 
 ```bash
-git diff --name-only origin/main...HEAD |
-  grep -E '^(kdisco-core/|kdisco-koin/|gradle/|gradle\.properties$)|\.gradle\.kts$'
+files=$(git diff --name-only --no-renames origin/<base>...HEAD) || echo "DIFF FAILED"
+printf '%s\n' "$files" | grep -E '^(kdisco-core/|kdisco-koin/|gradle/|gradle\.properties$)|\.gradle\.kts$'
+git diff origin/<base>...HEAD -- gradle.properties
 ```
 
-No output means no library or build change: record `heavyTest: not run — <reason>` and go to
+`DIFF FAILED` or a git error is not "no change": fix it and run the block again. By ruling, a
+`gradle.properties` change that only alters the `version` line is not a build change. No library or
+build change: record `heavyTest: not run — <reason>` and go to
 step 6. Otherwise:
 
 1. Use the `snapshot` skill on the head SHA. It reports the version, the full SHA and the hash file.
 2. Send the interlockSim session a direct message:
    `heavy-tests kdisco <version> <kDisco sha> <hash file> branch=<branch> mode=all`
    where `<branch>` is the application branch that the task names, else `develop`.
-3. Wait for the answer. It must name the same kDisco SHA and version, and its hash table must match
-   the hash file.
+3. Wait for the answer. It must name the same kDisco SHA and version, its hash table must match the
+   hash file and it must give test counts. Otherwise record `heavyTest: not run — <reason>`.
+4. Record a FAIL as failed: the PR is not green. A code fix goes back to step 1.
 
 If the snapshot fails, or that session or its `heavy-tests` skill is not available, record
 `heavyTest: not run — <reason>`. Never report it as passed.
@@ -111,7 +122,7 @@ If the snapshot fails, or that session or its `heavy-tests` skill is not availab
    merging. It holds the head SHA, the gate, CI and Sonar, and the heavyTest verdict or `not run`
    with the reason. After a run it also holds the snapshot version and SHA, mode, application
    branch and SHA, test counts, and the `KDISCO-RUN` lines and hash table as returned.
-2. Put the same heavyTest answer in the PR text (`gh pr edit <PR> --body-file <file>`).
+2. Put the same heavyTest answer in the PR text, starting from the current body (step 3).
 3. Write `~/Desktop/<PR>.txt`, the squash message: a summary line in the imperative, under about 70
    characters, with `(#N)`; a blank line; what changed and why, including anything a consumer must
    know; the `Co-Authored-By:` trailers of the branch's commits.

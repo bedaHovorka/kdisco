@@ -34,8 +34,9 @@ contain. Show the lines and stop.
 
 ## 2. Check the build lock
 
-Ask first whether a peer session holds a heavy-test build lock. While one does, do not run Gradle:
-wait, or report that the snapshot was not made.
+Find peer sessions with ListAgents. While a peer has announced a heavy-test build lock, do not run
+Gradle: wait, or report that the snapshot was not made. If you asked a peer about one and got no
+answer, the snapshot is not made.
 
 ## 3. Publish from a detached worktree
 

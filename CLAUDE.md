@@ -7,6 +7,7 @@ Usage examples are in `README.md` and `kdisco-core/src/commonTest`.
 ## Commands
 
 - Gate for every PR: `./gradlew ktlintCheck detekt build`. `./gradlew ktlintFormat` fixes formatting.
+  Gradle needs JDK 21 (`JAVA_HOME=/usr/lib/jvm/java-21-openjdk`); the default JDK 25 fails.
 - JVM tests: `./gradlew :kdisco-core:jvmTest :kdisco-koin:jvmTest`; one class with
   `--tests "cz.ksimulantenbande.kdisco.<Class>"`.
 - Coverage: `./gradlew koverXmlReport` writes `build/reports/kover/report.xml`.
