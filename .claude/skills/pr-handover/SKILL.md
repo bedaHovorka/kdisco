@@ -152,6 +152,6 @@ snapshot fails, the owner opens none, or the `heavy-tests` skill is not availabl
 2. Put the same heavyTest answer in the PR text, starting from the current body (step 3).
 3. Write `~/Desktop/<PR>.txt`, the squash message: a summary line in the imperative, under about 70
    characters, with `(#N)`; a blank line; what changed and why, including anything a consumer must
-   know; the `Co-Authored-By:` trailers of the branch's commits.
+   know. No `Co-Authored-By:` or other trailers.
 4. Tell the owner, and the session that asked, the PR number, the head SHA and whatever is not
    green, first. Push nothing more unless asked.
