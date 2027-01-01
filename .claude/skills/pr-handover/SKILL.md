@@ -119,6 +119,7 @@ fi
 ```
 
 `DIFF FAILED`, or no `CLASS:` line, is an error, not "no change": fix it and run the block again.
+CI files under `.github/` are left out on purpose: they do not change the jar that heavyTest runs.
 By ruling, a `gradle.properties` change that only alters the `version` line is not a build change.
 On `CLASS: no library or build change` record `heavyTest: not run — <reason>` and go to step 6.
 Otherwise:
