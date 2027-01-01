@@ -232,8 +232,14 @@ class Simulation internal constructor() {
      *   before the next event is processed. Can be used to implement pause, throttle,
      *   or step-mode control. Called with the simulation clock at the time of the
      *   *previously* processed event (i.e. before the clock advances to the next event).
+     * @return how the run ended — see [RunEnd]: [RunEnd.STOPPED] when [stop] was called (from any
+     *   source, even if the queue drained or [endTime] was reached on the same pass);
+     *   [RunEnd.END_TIME_REACHED] when the clock reached [endTime], whether the next event lies
+     *   beyond it or integration ran up to it (the normal end of a run); [RunEnd.QUEUE_DRAINED]
+     *   when nothing was left to process and the clock is short of [endTime]. The failures are not
+     *   return values; they throw (see above).
      */
-    suspend fun run(endTime: Double, beforeEvent: (suspend () -> Unit)? = null): Boolean {
+    suspend fun run(endTime: Double, beforeEvent: (suspend () -> Unit)? = null): RunEnd {
         check(!_hasRun) { "Simulation has already run; create a new Simulation instance" }
         _hasRun = true
         require(endTime >= 0.0) { "End time must be non-negative, got $endTime" }
@@ -248,6 +254,9 @@ class Simulation internal constructor() {
         val simJob = SupervisorJob()
         val simScope = CoroutineScope(Dispatchers.Unconfined + simJob)
 
+        // A loop exit not otherwise classified below — the defensive removeFirst() fallback —
+        // counts as a drained queue.
+        var runEnd = RunEnd.QUEUE_DRAINED
         try {
             // Move pending activations into the event queue
             val activations = context.pendingActivations.toList()
@@ -264,41 +273,16 @@ class Simulation internal constructor() {
                 currentCoroutineContext().ensureActive()
                 beforeEvent?.invoke()
 
-                // Peek at the next event without removing it yet. The integration boundary is
-                // that event's time, or endTime when the queue is empty and only continuous
-                // processes are still active — integration must run all the way there rather than
-                // exiting the loop immediately.
-                var next = context.eventQueue.peek()
-
                 // Integrate continuous processes up to the next event boundary (or endTime).
-                if (context.firstCont != null) {
-                    // A step can be invalidated by user code queueing or dropping a turn, in which
-                    // case the boundary was computed from a peek that predates it — and the clock
-                    // may have moved backwards with the unwind. Re-peek and integrate again rather
-                    // than popping against a stale boundary.
-                    //
-                    // Retried here rather than by restarting the outer loop, because no event has
-                    // been processed: re-entering beforeEvent would spend a SimulationController's
-                    // single-step authorization on a retry that advances the simulation by nothing.
-                    //
-                    // Bounded: user code that queues or drops a turn on every retry would otherwise
-                    // spin here at (nearly) constant simulated time. See countIntegrationRetry.
-                    var retries = 0
-                    while (context.monitor.integrateUntil(integrationBoundary(next, endTime))) {
-                        currentCoroutineContext().ensureActive()
-                        countIntegrationRetry(++retries)
-                        // The diagnostic's listener, or a failure under stopOnProcessFailure, may
-                        // have asked to stop: retrying on would ignore it until the limit.
-                        if (context.stopRequested) break@scheduler
-                        next = context.eventQueue.peek()
-                    }
-                }
+                val integration = integrateToBoundary(endTime)
+                if (integration == IntegrationOutcome.STOPPED) break
 
                 // If no more discrete events: check if integrateUntil added events via
                 // checkWaitNotices (e.g. a waitUntil condition became true). If so,
                 // loop back to process them; otherwise we are truly done.
-                if (next == null) {
+                if (integration == IntegrationOutcome.QUEUE_EMPTY) {
                     if (!context.eventQueue.isEmpty()) continue
+                    runEnd = runEndByClock(endTime)
                     break
                 }
 
@@ -309,6 +293,7 @@ class Simulation internal constructor() {
                     // ones still queued behind it — holding a turn the run will never deliver —
                     // and the cleanup below only sees what is in the queue.
                     context.eventQueue.schedule(event.process, event.time)
+                    runEnd = RunEnd.END_TIME_REACHED
                     break
                 }
 
@@ -316,34 +301,14 @@ class Simulation internal constructor() {
                 val process = event.process
                 context.currentProcess = process
 
-                val cont = process.continuation
-                if (cont != null) {
-                    // A spurious resume mid-hold is dropped, not delivered — see Process.holdDue.
-                    val spurious = process.queuedEvents > 0 && context.currentTime < process.holdDue
-                    if (!spurious) {
-                        // Resume existing coroutine (returning from hold/passivate)
-                        process.continuation = null
-                        process.holdDue = Double.NEGATIVE_INFINITY
-                        process._state = ProcessState.RUNNING
-                        cont.resumeWith(Result.success(Unit))
-                    }
-                } else {
-                    // First activation — launch new coroutine for process.actions().
-                    // Guard against re-launching if the process was terminated and then
-                    // erroneously rescheduled (e.g. by a reactivate() call that predates
-                    // this guard being in place).
-                    if (!process._terminated) {
-                        process._state = ProcessState.RUNNING
-                        context.emit { SimulationEvent.ProcessActivated(context.currentTime, process) }
-                        simScope.launch { runProcess(process) }
-                    }
-                    // With Unconfined, the launched coroutine runs synchronously until
-                    // the process calls hold()/passivate()/terminate(), then control
-                    // returns here for the next event.
-                }
+                deliverTurn(process, simScope)
                 context.checkWaitNotices()
                 context.checkLevelCrossings()
             }
+            // A stop request wins over whichever exit the loop took: stop() counts the same from a
+            // process, a listener, the beforeEvent hook or code run during integration, even when
+            // the queue drained or the horizon was reached on that same pass.
+            if (context.stopRequested) runEnd = RunEnd.STOPPED
         } finally {
             context.isRunning = false
             context.currentProcess = null
@@ -365,10 +330,7 @@ class Simulation internal constructor() {
             // SCHEDULED — reporting isActive() for a turn that cannot come, and refusing a later
             // activate as a duplicate. Cancellation terminates silently (no ProcessTerminated is
             // emitted for a process the run never activated), and so does this.
-            for (process in context.eventQueue.scheduledProcesses()) {
-                if (!process._terminated) process._state = ProcessState.TERMINATED
-            }
-            context.eventQueue.clear()
+            terminateStrandedProcesses()
         }
         processFailure?.let {
             // A caller cancelled while the run was stopping — possibly by the failure listener
@@ -376,7 +338,98 @@ class Simulation internal constructor() {
             currentCoroutineContext().ensureActive()
             throw it
         }
-        return true
+        return runEnd
+    }
+
+    /** What [integrateToBoundary] found at the event boundary. */
+    private enum class IntegrationOutcome {
+        /** An event was queued when the boundary was computed: pop and process it. */
+        EVENT_PENDING,
+
+        /** No event was queued then; the caller checks whether integration added one. */
+        QUEUE_EMPTY,
+
+        /** A stop was requested while integration was being retried: end the run now. */
+        STOPPED,
+    }
+
+    /**
+     * Integrates continuous processes up to the next event boundary: the next queued event's time,
+     * or [endTime] when the queue is empty and only continuous processes are still active —
+     * integration must run all the way there rather than ending the run early.
+     *
+     * The outcome reflects the queue as peeked before the last integration step, not after it: the
+     * step may add events itself (via checkWaitNotices), and the caller picks those up by looping
+     * back, not by popping against a boundary computed without them.
+     */
+    private suspend fun integrateToBoundary(endTime: Double): IntegrationOutcome {
+        var next = context.eventQueue.peek()
+        if (context.firstCont != null) {
+            // A step can be invalidated by user code queueing or dropping a turn, in which
+            // case the boundary was computed from a peek that predates it — and the clock
+            // may have moved backwards with the unwind. Re-peek and integrate again rather
+            // than popping against a stale boundary.
+            //
+            // Retried here rather than by restarting the outer loop, because no event has
+            // been processed: re-entering beforeEvent would spend a SimulationController's
+            // single-step authorization on a retry that advances the simulation by nothing.
+            //
+            // Bounded: user code that queues or drops a turn on every retry would otherwise
+            // spin here at (nearly) constant simulated time. See countIntegrationRetry.
+            var retries = 0
+            while (context.monitor.integrateUntil(integrationBoundary(next, endTime))) {
+                currentCoroutineContext().ensureActive()
+                countIntegrationRetry(++retries)
+                // The diagnostic's listener, or a failure under stopOnProcessFailure, may
+                // have asked to stop: retrying on would ignore it until the limit.
+                if (context.stopRequested) return IntegrationOutcome.STOPPED
+                next = context.eventQueue.peek()
+            }
+        }
+        return if (next == null) IntegrationOutcome.QUEUE_EMPTY else IntegrationOutcome.EVENT_PENDING
+    }
+
+    /**
+     * How a run that found nothing left to process ends. Judged by the clock: only a queue that
+     * drains short of [endTime] ran out of work. Reaching [endTime] — by a last event exactly
+     * there, or by integrating a continuous process up to it — is the normal end of a run.
+     */
+    private fun runEndByClock(endTime: Double): RunEnd =
+        if (context.currentTime >= endTime) RunEnd.END_TIME_REACHED else RunEnd.QUEUE_DRAINED
+
+    /** Delivers [process]'s turn: resumes its suspended coroutine, or launches it on first activation. */
+    private fun deliverTurn(process: Process, simScope: CoroutineScope) {
+        val cont = process.continuation
+        if (cont != null) {
+            // A spurious resume mid-hold is dropped, not delivered — see Process.holdDue.
+            val spurious = process.queuedEvents > 0 && context.currentTime < process.holdDue
+            if (!spurious) {
+                // Resume existing coroutine (returning from hold/passivate)
+                process.continuation = null
+                process.holdDue = Double.NEGATIVE_INFINITY
+                process._state = ProcessState.RUNNING
+                cont.resumeWith(Result.success(Unit))
+            }
+        } else if (!process._terminated) {
+            // First activation — launch new coroutine for process.actions().
+            // Guard against re-launching if the process was terminated and then
+            // erroneously rescheduled (e.g. by a reactivate() call that predates
+            // this guard being in place).
+            process._state = ProcessState.RUNNING
+            context.emit { SimulationEvent.ProcessActivated(context.currentTime, process) }
+            // With Unconfined, the launched coroutine runs synchronously until
+            // the process calls hold()/passivate()/terminate(), then control
+            // returns here for the next event.
+            simScope.launch { runProcess(process) }
+        }
+    }
+
+    /** Terminates the owners of the turns still queued when the run ends, then clears the queue. */
+    private fun terminateStrandedProcesses() {
+        for (process in context.eventQueue.scheduledProcesses()) {
+            if (!process._terminated) process._state = ProcessState.TERMINATED
+        }
+        context.eventQueue.clear()
     }
 
     /** Body of a process coroutine: runs [Process.actions] and handles how it ends. */
@@ -489,16 +542,24 @@ class Simulation internal constructor() {
      *
      * The controller's [SimulationController.beforeEvent] hook is invoked once per
      * event-loop iteration before the next event is processed.
+     *
+     * @return how the run ended — [RunEnd.QUEUE_DRAINED], [RunEnd.END_TIME_REACHED] or
+     *   [RunEnd.STOPPED]; see [RunEnd]. Failures throw, as for the other [run] overload.
+     * @see run
      */
-    suspend fun run(endTime: Double, controller: SimulationController): Boolean =
+    suspend fun run(endTime: Double, controller: SimulationController): RunEnd =
         run(endTime) { controller.beforeEvent(this) }
 
     /**
      * Runs the simulation under an external [SimulationController].
      *
      * This is a convenience overload equivalent to [run] with a controller argument.
+     *
+     * @return how the run ended — [RunEnd.QUEUE_DRAINED], [RunEnd.END_TIME_REACHED] or
+     *   [RunEnd.STOPPED]; see [RunEnd]. Failures throw, as for [run].
+     * @see run
      */
-    suspend fun runControlled(controller: SimulationController, endTime: Double): Boolean = run(endTime, controller)
+    suspend fun runControlled(controller: SimulationController, endTime: Double): RunEnd = run(endTime, controller)
 
     /**
      * How far continuous integration may run before the next discrete event: that event's time, or
